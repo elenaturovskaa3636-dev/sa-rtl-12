@@ -1,0 +1,64 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName DejaVu Sans
+hide footbox
+actor "Кассир" as U
+participant "Касса" as C
+participant "Сервис" as S
+database "База" as D
+participant "Заказы" as O
+participant "Платежи" as P
+participant "Лояльность" as L
+U -> C : Подтвердить расчет
+C -> S : I1 sync: confirm(return_id, calc_version)
+S -> D : I8 sync: подтвердить один раз; сохранить задание
+D --> S : Новый / уже подтвержден / конфликт версии
+break Повтор или конфликт версии
+S --> C : Текущий статус или новый расчет
+end
+S --> C : В обработке
+S -> S : Фоновый обработчик берет задание
+S -> D : I8 sync: создать RESERVE и попытку
+S -> O : I3 sync: reserve(operation_id, order_id, version, items, limits)
+O --> S : reservation_id, status
+S -> D : I8 sync: записать результат RESERVE
+break Резерв не подтвержден
+S -> S : Перейти к сверке (рис. 6); не выполнять выплату
+end
+opt Денежная сумма больше нуля
+S -> D : I8 sync: создать MONEY и попытку
+S -> P : I6 sync: refund(operation_id, payment_ref, amount)
+P --> S : Принят / отказ / неизвестно
+S -> D : I8 sync: записать результат MONEY
+opt Получено событие до истечения срока ожидания
+P ->> S : I7 async: event_id, operation_id, status, version
+S -> D : I8 sync: сохранить событие, проверить статус и версию
+end
+end
+break Сумма > 0 и выплата не подтверждена
+S -> S : Сверка MONEY (рис. 6); бонусы не трогать
+end
+opt Есть бонусные корректировки
+S -> D : I8 sync: создать BONUS и попытку
+S -> L : I5 sync: adjust(operation_id, loyalty_ref, restore, revoke)
+L --> S : Статус, external_ref
+S -> D : I8 sync: записать результат BONUS
+end
+break Корректировка нужна, но не подтверждена
+S -> S : Сверка BONUS (рис. 6); выплату не повторять
+end
+S -> D : I8 sync: создать COMPLETE и попытку
+S -> O : I3 sync: complete(operation_id, reservation_id, return_id)
+O --> S : Статус фиксации
+S -> D : I8 sync: записать результат COMPLETE
+break Фиксация не подтверждена
+S -> S : Сверка COMPLETE (рис. 6)
+end
+S -> D : I8 sync: завершить возврат, записать аудит
+C -> S : I1 sync: getStatus(return_id)
+S -> D : I8 sync: прочитать статус
+D --> S : Статус, суммы, причина
+S --> C : Статус, суммы, причина
+C --> U : Результат
+@enduml

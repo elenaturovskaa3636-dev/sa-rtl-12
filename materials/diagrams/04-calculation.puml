@@ -1,0 +1,42 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName DejaVu Sans
+hide footbox
+actor "Кассир" as U
+participant "Касса" as C
+participant "Сервис" as S
+database "База" as D
+participant "Заказы" as O
+participant "Акции" as A
+participant "Лояльность" as L
+participant "Платежи" as P
+U -> C : Выбрать покупку и позиции
+C -> S : I1 sync: quote(request_id, purchase_ref, items)
+S -> D : I8 sync: найти request_id
+D --> S : Сохраненный результат / нет записи
+alt Запрос уже зарегистрирован
+S -> S : Сравнить состав запроса
+S --> C : Тот же состав: прежний результат; иначе конфликт
+else Новый запрос
+S -> O : I3 sync: purchase_ref
+O --> S : order_id, версия, позиции, остатки, акции, ссылки
+S -> A : I4 sync: promotion_id, rule_version
+A --> S : Правила и версия
+S -> L : I5 sync: loyalty_ref, исходные bonus_op_id
+L --> S : Списания, начисления, срок действия
+S -> P : I6 sync: payment_ref
+P --> S : paid_amount, доступный остаток, статус
+alt Данные полные, правила подтверждены
+S -> S : Проверить количество и остатки; пересчитать скидки,\nденьги, возврат списанных и отмену начисленных бонусов
+S -> D : I8 sync: сохранить снимок, расчет, позиции, аудит
+D --> S : return_id, calc_version, результат записи
+S --> C : Суммы по позициям, return_id, calc_version, срок
+C --> U : Показать расчет покупателю
+else Нет данных / версия неизвестна / правило не поддерживается
+S -> D : I8 sync: записать причину проверки
+S --> C : Автоматический расчет недоступен
+C --> U : Передать на проверку
+end
+end
+@enduml
