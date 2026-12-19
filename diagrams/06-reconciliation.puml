@@ -1,0 +1,42 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName DejaVu Sans
+hide footbox
+actor "Оператор" as H
+participant "Кабинет" as C
+participant "Сервис" as S
+database "База" as D
+participant "Система X" as X
+S -> S : Фоновая сверка каждые 30 с
+S -> D : I8 sync: незавершенная операция, попытки
+D --> S : operation_id, kind, status
+S -> X : I3/I5/I6 sync: getStatus(operation_id)
+X --> S : Успех / отказ / неизвестно / не найдена
+alt Подтвержден успех
+S -> D : I8 sync: записать успех и следующий этап
+S -> S : Продолжить с первого незавершенного этапа
+else Операция точно не исполнена, повтор допустим
+S -> D : I8 sync: записать новую попытку с прежним ключом
+S -> X : I3/I5/I6 sync: повтор с тем же operation_id
+X --> S : Статус
+S -> D : I8 sync: сохранить ответ; при успехе продолжить
+else Окончательный отказ / результат неизвестен после 5 мин
+S -> D : I8 sync: ручная проверка, причина
+H -> C : Открыть спорный возврат
+C -> S : I2 sync: history(return_id), reconcile
+S -> D : I8 sync: прочитать историю
+D --> S : Расчет, операции, попытки, события
+S --> C : История и допустимые действия
+C -> S : I2 sync: запросить сверку / закрытие до выплаты
+S -> X : I3/I5/I6 sync: уточнить статус по operation_id
+X --> S : Подтвержденный результат
+opt Отказ до выплаты и других необратимых действий; резерв есть
+S -> D : I8 sync: создать RELEASE и попытку
+S -> X : I3 sync: release(operation_id, reservation_id) [Заказы]
+X --> S : Статус снятия резерва
+S -> D : I8 sync: записать результат RELEASE
+end
+S -> D : I8 sync: зафиксировать решение и аудит
+end
+@enduml
